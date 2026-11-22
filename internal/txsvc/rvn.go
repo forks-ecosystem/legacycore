@@ -451,9 +451,12 @@ func (b *RVN) Estimate(from, to string, amount int64) (FeeEstimate, error) {
 		return est, fmt.Errorf("insufficient confirmed balance for %s: have %d, need %d", from, have, amount)
 	}
 	// ~148 bytes per P2PKH input + ~34 per output + ~10 overhead; minimum
-	// relay fee on Ravencoin is 1,000 base units per KB (DEFAULT_MIN_RELAY_FEE).
+	// relay fee on Ravencoin is 0.01 RVN per KB (relayfee=0.01).
 	size := 10 + 148*inputs + 34*2
-	fee := int64(1000) * int64((size+999)/1000)
+	fee := 1000000 * int64((size+999)/1000)
+	if fee < 1000000 {
+		fee = 1000000
+	}
 	est.Fee = fee
 	est.Change = have - amount - fee
 	if est.Change < 0 {
@@ -632,12 +635,13 @@ func (b *RVN) signExternal(from, to string, amount, fee int64, privateKey string
 
 	// Комиссия: relayfee ноды 0.01 RVN/KB → минимум 0.01 RVN за транзакцию
 	// (нода отклоняет «min relay fee not met» для меньших сумм).
+	// Если вызывающий передал fee, но он ниже минимума — поднимаем до минимума.
 	if fee <= 0 {
 		size := 10 + 148*len(selected) + 34*2
-		fee = 1000 * int64(size) // 0.00001 RVN/byte ≈ 0.01 RVN/KB
-		if fee < 1000000 {
-			fee = 1000000
-		}
+		fee = 1000000 * int64((size+999)/1000)
+	}
+	if fee < 1000000 {
+		fee = 1000000
 	}
 	sendAmt := amount
 	if isAll {
