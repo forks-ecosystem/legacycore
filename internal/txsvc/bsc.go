@@ -51,10 +51,10 @@ const (
 	bscTransferSelector   = "0xa9059cbb" // transfer(address,uint256)
 	bscBalanceOfSelector  = "0x70a08231" // balanceOf(address)
 	bscTransferSigTopic   = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
-	bscMinGasPriceWei     = 1_000_000_000       // 1 gwei floor (BSC minimum baseline)
-	bscMaxGasLimit        = 200_000             // a token transfer always stays well below this
-	bscGasPriceBumpPct    = 10                  // broadcast buffer over the node's quote
-	bscSendPollTries      = 8                   // receipt poll attempts (~16 s)
+	bscMinGasPriceWei     = 1_000_000_000 // 1 gwei floor (BSC minimum baseline)
+	bscMaxGasLimit        = 200_000       // a token transfer always stays well below this
+	bscGasPriceBumpPct    = 10            // broadcast buffer over the node's quote
+	bscSendPollTries      = 8             // receipt poll attempts (~16 s)
 	bscSendPollIntervalMs = 2000
 	bscHistoryDefaultWin  = int64(21600) // ~18 h of 3 s blocks
 	bscHistoryMinWin      = int64(1000)
@@ -78,37 +78,67 @@ type hotWalletFile struct {
 	HDPath     string `json:"path"`
 }
 
-// BscErc20 implements Blockchain (plus the BEP20 extensions) for one BEP-20
-// token on BSC.
+// BscErc20 implements Blockchain (plus the BEP20 extensions) for one EVM
+// ERC-20 token. Несмотря на историческое имя, драйвер работает и с Ethereum
+// mainnet (chainID=1): BSC — лишь значение по умолчанию.
 type BscErc20 struct {
 	readOnlyBase
 	symbol     string
 	token      common.Address
-	decimals   int      // token decimals (USDT on BSC: 18)
-	unitScale  *big.Int // wei per 8dp unit = 10^(decimals - 8)
+	decimals   int      // token decimals (USDT on BSC: 18, USDT on Ethereum: 6)
+	scaleMul   *big.Int // units8 = base * scaleMul / scaleDiv
+	scaleDiv   *big.Int
+	chainID    int64
+	gasSymbol  string
 	rpcs       []string
 	hotKeyFile string
 	historyWin int64
 }
 
-// NewBscErc20 builds the chain driver. tokenContract = BEP-20 contract addr.
+// NewBscErc20 builds the chain driver. tokenContract = ERC-20 contract addr.
 func NewBscErc20(symbol, tokenContract string, decimals int) *BscErc20 {
-	var scale *big.Int
-	switch d := decimals - 8; {
-	case d > 0:
-		scale = new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d)), nil)
-	default:
-		scale = big.NewInt(1) // tokens coarser than 8dp do not exist in practice
+	// Биржа хранит суммы с 8 знаками, а токен — с `decimals`. Для 18-значных
+	// токенов base units делятся на 10^(decimals-8), для 6-значных (USDT
+	// Ethereum) — умножаются на 10^(8-decimals). Раньше второй случай
+	// обрабатывался как scale=1, из-за чего 6-значный USDT читался в 100 раз
+	// меньше, а отправлялся в 100 раз больше.
+	mul, div := big.NewInt(1), big.NewInt(1)
+	if d := decimals - 8; d > 0 {
+		div = new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d)), nil)
+	} else if d < 0 {
+		mul = new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-d)), nil)
 	}
 	return &BscErc20{
 		symbol:     symbol,
 		token:      common.HexToAddress(tokenContract),
 		decimals:   decimals,
-		unitScale:  scale,
+		scaleMul:   mul,
+		scaleDiv:   div,
+		chainID:    bscChainID,
+		gasSymbol:  "BNB",
 		rpcs:       DefaultBSCRPCs,
 		historyWin: bscHistoryDefaultWin,
 	}
 }
+
+// SetChainID задаёт chainID для EIP-155 подписи (56 — BSC, 1 — Ethereum).
+func (c *BscErc20) SetChainID(id int64) *BscErc20 {
+	if id > 0 {
+		c.chainID = id
+	}
+	return c
+}
+
+// SetGasSymbol задаёт тикер нативного газа для сообщений об ошибках.
+func (c *BscErc20) SetGasSymbol(symbol string) *BscErc20 {
+	if s := strings.TrimSpace(symbol); s != "" {
+		c.gasSymbol = s
+	}
+	return c
+}
+
+// GasSymbol возвращает тикер нативного газа (BNB/ETH).
+func (c *BscErc20) GasSymbol() string { return c.gasSymbol }
 
 func (c *BscErc20) SetRPCs(urls []string) *BscErc20 {
 	out := make([]string, 0, len(urls))
@@ -237,17 +267,20 @@ func (c *BscErc20) blockNumber() (int64, error) {
 	return bscHexToInt(hexv)
 }
 
-// weiStringToUnits8 converts a hex wei quantity (or plain number) into an 8dp
-// scaled int64 via big arithmetic.
-func (c *BscErc20) weiToUnits8(s string) int64 {
-	wei := bscHexToBig(s)
-	wei.Div(wei, c.unitScale)
-	return wei.Int64()
+// baseToUnits8 converts a hex base-unit quantity (or plain number) into an
+// 8dp scaled int64 via big arithmetic. Supports tokens with fewer than 8
+// decimals (USDT on Ethereum has 6).
+func (c *BscErc20) baseToUnits8(s string) int64 {
+	base := bscHexToBig(s)
+	base.Mul(base, c.scaleMul)
+	base.Div(base, c.scaleDiv)
+	return base.Int64()
 }
 
-// units8ToWei converts an 8dp scaled amount into base-token wei.
-func (c *BscErc20) units8ToWei(units8 int64) *big.Int {
-	return new(big.Int).Mul(big.NewInt(units8), c.unitScale)
+// units8ToBase converts an 8dp scaled amount into token base units.
+func (c *BscErc20) units8ToBase(units8 int64) *big.Int {
+	out := new(big.Int).Mul(big.NewInt(units8), c.scaleDiv)
+	return out.Div(out, c.scaleMul)
 }
 
 // --- chain data -------------------------------------------------------------
@@ -268,7 +301,7 @@ func (c *BscErc20) GetBalance(address string) (Balance, error) {
 	}, &res); err != nil {
 		return bal, err
 	}
-	units := c.weiToUnits8(res)
+	units := c.baseToUnits8(res)
 	bal.Address = address
 	bal.BalanceBaseUnits = units
 	bal.Balance = float64(units) / 1e8
@@ -361,10 +394,10 @@ func (c *BscErc20) GetTransaction(txid string) (*Tx, error) {
 	if rc == nil {
 		return nil, ErrNotImplemented
 	}
-        status := "failed"
-        if receiptHex(rc, "status") == 1 {
-            status = "confirmed"
-        }
+	status := "failed"
+	if receiptHex(rc, "status") == 1 {
+		status = "confirmed"
+	}
 	gasUsed := receiptHex(rc, "gasUsed")
 	gasPrice := receiptHex(rc, "effectiveGasPrice")
 	height := receiptHex(rc, "blockNumber")
@@ -497,7 +530,7 @@ func (c *BscErc20) logsToHistory(logs []bscLog, lowerAddr string) []HistoryEntry
 		if seen[key] != nil {
 			continue
 		}
-		units := c.weiToUnits8(lg.Data)
+		units := c.baseToUnits8(lg.Data)
 		var h HistoryEntry
 		h.Txid = lg.TxHash
 		h.Height, _ = bscHexToInt(lg.BlockNumber)
@@ -656,7 +689,7 @@ func (c *BscErc20) signSendToken(from, to string, units8dp, maxGasPriceWei int64
 	if err := c.call("eth_estimateGas", []any{map[string]any{
 		"from": strings.ToLower(from),
 		"to":   c.token.Hex(),
-		"data": "0x" + common.Bytes2Hex(transferCalldata(common.HexToAddress(strings.ToLower(to)), c.units8ToWei(units8dp))),
+		"data": "0x" + common.Bytes2Hex(transferCalldata(common.HexToAddress(strings.ToLower(to)), c.units8ToBase(units8dp))),
 	}}, &gasHex); err == nil {
 		if v, err2 := bscHexToInt(gasHex); err2 == nil {
 			gasLimit = v + v/5 // 20% headroom for EIP-7623 style accounting
@@ -669,19 +702,21 @@ func (c *BscErc20) signSendToken(from, to string, units8dp, maxGasPriceWei int64
 		gasLimit = bscMaxGasLimit
 	}
 
-	// BNB for gas must exist before anything is broadcast: "USDT transfers
-	// from an address without BNB" is the classic trapped-token situation.
+	// Нативный газ должен быть на адресе до broadcast: «USDT без газа» —
+	// классическая ситуация с запертыми токенами.
 	nativeBal, err := c.NativeBalance(from)
 	if err != nil {
-		return SendResult{}, fmt.Errorf("gas (BNB) balance check: %w", err)
+		return SendResult{}, fmt.Errorf("gas (%s) balance check: %w", c.gasSymbol, err)
 	}
 	needed := new(big.Int).Mul(quote, big.NewInt(gasLimit))
 	if nativeBal.Cmp(needed) < 0 {
 		return SendResult{}, fmt.Errorf(
-			"insufficient BNB for gas on %s: have %.10f, need %.10f — fund the address with BNB first",
+			"insufficient %s for gas on %s: have %.10f, need %.10f — fund the address with %s first",
+			c.gasSymbol,
 			from,
 			float64(nativeBal.Int64())/1e18,
-			float64(needed.Int64())/1e18)
+			float64(needed.Int64())/1e18,
+			c.gasSymbol)
 	}
 
 	// Nonce: pending so a queued sibling tx does not collide with this one.
@@ -697,9 +732,9 @@ func (c *BscErc20) signSendToken(from, to string, units8dp, maxGasPriceWei int64
 		Gas:      uint64(gasLimit),
 		To:       addrP(c.token.Hex()),
 		Value:    big.NewInt(0),
-		Data:     transferCalldata(common.HexToAddress(strings.ToLower(to)), c.units8ToWei(units8dp)),
+		Data:     transferCalldata(common.HexToAddress(strings.ToLower(to)), c.units8ToBase(units8dp)),
 	})
-	signed, err := types.SignTx(tx, types.NewLondonSigner(big.NewInt(bscChainID)), key)
+	signed, err := types.SignTx(tx, types.NewLondonSigner(big.NewInt(c.chainID)), key)
 	if err != nil {
 		return SendResult{}, fmt.Errorf("signing: %w", err)
 	}
@@ -761,7 +796,7 @@ func (c *BscErc20) EstimateTokenTransfer(from, to string, units8dp, maxGasPriceW
 	err := c.call("eth_estimateGas", []any{map[string]any{
 		"from": strings.ToLower(from),
 		"to":   c.token.Hex(),
-		"data": "0x" + common.Bytes2Hex(transferCalldata(common.HexToAddress(strings.ToLower(to)), c.units8ToWei(units8dp))),
+		"data": "0x" + common.Bytes2Hex(transferCalldata(common.HexToAddress(strings.ToLower(to)), c.units8ToBase(units8dp))),
 	}}, &gasHex)
 	if err != nil {
 		// A revert here is a usable verdict: the token side of the transfer
@@ -786,10 +821,10 @@ func (c *BscErc20) EstimateTokenTransfer(from, to string, units8dp, maxGasPriceW
 		rate.SetInt64(maxGasPriceWei)
 	}
 	total := new(big.Int).Mul(rate, big.NewInt(gasLimit))
-        if !total.IsInt64() {
-            return FeeEstimate{}, fmt.Errorf("fee estimate %s wei overflows int64", total.String())
-        }
-        fee := total.Int64()
+	if !total.IsInt64() {
+		return FeeEstimate{}, fmt.Errorf("fee estimate %s wei overflows int64", total.String())
+	}
+	fee := total.Int64()
 	return FeeEstimate{
 		Fee:    fee, // BNB wei
 		Inputs: 1,

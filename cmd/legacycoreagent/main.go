@@ -24,32 +24,32 @@ import (
 )
 
 type Service struct {
-	dataDir string
-	rpcURL  string
-	rpcUser string
-	rpcPass string
+	dataDir       string
+	rpcURL        string
+	rpcUser       string
+	rpcPass       string
 	rpcCookiePath string // например /home/coin/.legacycoin/.cookie
-	chains  *txsvc.Manager
-	apiKey  string
+	chains        *txsvc.Manager
+	apiKey        string
 	// db is the optional wallet_db audit connection (system_wallets /
 	// wallet_requests). nil means audit logging is disabled.
 	db *sql.DB
 }
 
 func NewService(dataDir string) *Service {
-	rpcURL        := getEnv("LEGACYCOIN_RPC_URL", "")
-	rpcUser       := getEnv("LEGACYCOIN_RPC_USER", "")
-	rpcPass       := getEnv("LEGACYCOIN_RPC_PASS", "")
-	rpcCookiePath := getEnv("LEGACYCOIN_COOKIE_PATH","")
+	rpcURL := getEnv("LEGACYCOIN_RPC_URL", "")
+	rpcUser := getEnv("LEGACYCOIN_RPC_USER", "")
+	rpcPass := getEnv("LEGACYCOIN_RPC_PASS", "")
+	rpcCookiePath := getEnv("LEGACYCOIN_COOKIE_PATH", "")
 
 	svc := &Service{
-		dataDir: dataDir,
-		rpcURL:  rpcURL,
-		rpcUser: rpcUser,
-		rpcPass: rpcPass,
+		dataDir:       dataDir,
+		rpcURL:        rpcURL,
+		rpcUser:       rpcUser,
+		rpcPass:       rpcPass,
 		rpcCookiePath: rpcCookiePath,
-		chains:  txsvc.NewManager(),
-		apiKey:  getEnv("LEGACYCOIN_API_KEY", ""),
+		chains:        txsvc.NewManager(),
+		apiKey:        getEnv("LEGACYCOIN_API_KEY", ""),
 	}
 
 	// Optional audit sink. Fail-open: if the DB is unreachable the agent keeps
@@ -193,91 +193,92 @@ func (s *Service) rpcCallWallet(name, method string, params any) (any, error) {
 }
 
 func (s *Service) rpcCallOnceWallet(method string, params any, walletHeader string) (any, error) {
-    if s.rpcURL == "" {
-	return nil, fmt.Errorf("RPC not configured")
-    }
-
-    user, pass := s.rpcUser, s.rpcPass
-    if user == "" && s.rpcCookiePath != "" {
-	var err error
-	user, pass, err = loadRPCCookie(s.rpcCookiePath)
-	if err != nil {
-	    return nil, fmt.Errorf("rpc cookie: %w", err)
+	if s.rpcURL == "" {
+		return nil, fmt.Errorf("RPC not configured")
 	}
-    }
 
-    reqBody := map[string]any{
-	"jsonrpc": "1.0",
-	"method":  method,
-	"params":  params,
-	"id":      1,
-    }
-    body, err := json.Marshal(reqBody)
-    if err != nil {
-	return nil, err
-    }
+	user, pass := s.rpcUser, s.rpcPass
+	if user == "" && s.rpcCookiePath != "" {
+		var err error
+		user, pass, err = loadRPCCookie(s.rpcCookiePath)
+		if err != nil {
+			return nil, fmt.Errorf("rpc cookie: %w", err)
+		}
+	}
 
-    req, err := http.NewRequest(http.MethodPost, s.rpcURL, bytes.NewReader(body))
-    if err != nil {
-	return nil, err
-    }
-    req.Header.Set("Content-Type", "application/json")
-    if walletHeader != "" {
-	req.Header.Set("X-LegacyCoin-Wallet", walletHeader)
-    }
-    if user != "" {
-	req.SetBasicAuth(user, pass)
-    }
+	reqBody := map[string]any{
+		"jsonrpc": "1.0",
+		"method":  method,
+		"params":  params,
+		"id":      1,
+	}
+	body, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, err
+	}
 
-    resp, err := http.DefaultClient.Do(req)
-    if err != nil {
-	return nil, err
-    }
-    defer resp.Body.Close()
+	req, err := http.NewRequest(http.MethodPost, s.rpcURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if walletHeader != "" {
+		req.Header.Set("X-LegacyCoin-Wallet", walletHeader)
+	}
+	if user != "" {
+		req.SetBasicAuth(user, pass)
+	}
 
-    respBody, err := io.ReadAll(resp.Body)
-    if err != nil {
-	return nil, err
-    }
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
 
-    // не JSON (Unauthorized и т.п.)
-    if len(respBody) == 0 || (respBody[0] != '{' && respBody[0] != '[') {
-	return nil, fmt.Errorf("rpc status=%d non-json: %s", resp.StatusCode, truncateForErr(string(respBody), 200))
-    }
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
 
-    var result struct {
-	Result any `json:"result"`
-	Error  any `json:"error"`
-    }
-    if err := json.Unmarshal(respBody, &result); err != nil {
-	return nil, fmt.Errorf("rpc json: %w; body=%s", err, truncateForErr(string(respBody), 200))
-    }
-    if result.Error != nil {
-	return nil, fmt.Errorf("%v", result.Error)
-    }
-    return result.Result, nil
+	// не JSON (Unauthorized и т.п.)
+	if len(respBody) == 0 || (respBody[0] != '{' && respBody[0] != '[') {
+		return nil, fmt.Errorf("rpc status=%d non-json: %s", resp.StatusCode, truncateForErr(string(respBody), 200))
+	}
+
+	var result struct {
+		Result any `json:"result"`
+		Error  any `json:"error"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return nil, fmt.Errorf("rpc json: %w; body=%s", err, truncateForErr(string(respBody), 200))
+	}
+	if result.Error != nil {
+		return nil, fmt.Errorf("%v", result.Error)
+	}
+	return result.Result, nil
 }
 
 func truncateForErr(s string, n int) string {
-    s = strings.TrimSpace(s)
-    if len(s) <= n {
-	return s
-    }
-    return s[:n] + "..."
+	s = strings.TrimSpace(s)
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
 }
 
 func loadRPCCookie(path string) (user, pass string, err error) {
-    b, err := os.ReadFile(path)
-    if err != nil {
-	return "", "", err
-    }
-    line := strings.TrimSpace(string(b))
-    user, pass, ok := strings.Cut(line, ":")
-    if !ok || pass == "" {
-	return "", "", fmt.Errorf("invalid rpc cookie file %q", path)
-    }
-    return user, pass, nil
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	line := strings.TrimSpace(string(b))
+	user, pass, ok := strings.Cut(line, ":")
+	if !ok || pass == "" {
+		return "", "", fmt.Errorf("invalid rpc cookie file %q", path)
+	}
+	return user, pass, nil
 }
+
 // POST /api/generate-seed
 // Body: {"name": "my-wallet", "address_count": 5}  (address_count optional, default 1)
 func (s *Service) handleGenerateSeed(w http.ResponseWriter, r *http.Request) {
@@ -461,11 +462,11 @@ func (s *Service) handleGetWallet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-        if strings.HasSuffix(path, "/listunspent") {
-            name := strings.TrimSuffix(path, "/listunspent")
-            s.handleListUnspent(w, r, name)
-            return
-        }
+	if strings.HasSuffix(path, "/listunspent") {
+		name := strings.TrimSuffix(path, "/listunspent")
+		s.handleListUnspent(w, r, name)
+		return
+	}
 
 	if strings.HasSuffix(path, "/balance") {
 		name := strings.TrimSuffix(path, "/balance")
@@ -687,95 +688,95 @@ func (s *Service) handleListWallets(w http.ResponseWriter, r *http.Request) {
 
 	jsonResp(w, 200, map[string]any{"wallets": names})
 }
+
 // GET /api/wallet/{name}/listunspent?minconf=1&maxconf=9999999
-// Возвращает UTXO кошелька. 
+// Возвращает UTXO кошелька.
 func (s *Service) handleListUnspent(w http.ResponseWriter, r *http.Request, name string) {
-    if r.Method != http.MethodGet {
-	jsonErr(w, 405, "method not allowed")
-	return
-    }
-    name = strings.TrimSpace(name)
-    if name == "" {
-	jsonErr(w, 400, "wallet name required")
-	return
-    }
-
-    // 1. проверить, что кошелёк существует на диске (как в handleGetBalance)
-    dir := s.resolveDir(name)
-    if _, err := os.Stat(filepath.Join(dir, "wallet.json")); os.IsNotExist(err) {
-	jsonErr(w, 404, "wallet not found: "+name)
-	return
-    }
-
-    // 2. parse minconf/maxconf
-    minconf := 1
-    if v := r.URL.Query().Get("minconf"); v != "" {
-	if n, err := strconv.Atoi(v); err == nil {
-	    minconf = n
+	if r.Method != http.MethodGet {
+		jsonErr(w, 405, "method not allowed")
+		return
 	}
-    }
-    maxconf := 9999999
-    if v := r.URL.Query().Get("maxconf"); v != "" {
-	if n, err := strconv.Atoi(v); err == nil {
-	    maxconf = n
+	name = strings.TrimSpace(name)
+	if name == "" {
+		jsonErr(w, 400, "wallet name required")
+		return
 	}
-    }
 
-    // 3. listunspent с заголовком X-LegacyCoin-Wallet (метод сервиса)
-    raw, err := s.rpcCallWallet(name, "listunspent", []any{minconf, maxconf})
-    if err != nil {
-	jsonResp(w, 503, map[string]any{
-	    "error":  "listunspent failed: " + err.Error(),
-	    "code":   "rpc_error",
-	    "wallet": name,
+	// 1. проверить, что кошелёк существует на диске (как в handleGetBalance)
+	dir := s.resolveDir(name)
+	if _, err := os.Stat(filepath.Join(dir, "wallet.json")); os.IsNotExist(err) {
+		jsonErr(w, 404, "wallet not found: "+name)
+		return
+	}
+
+	// 2. parse minconf/maxconf
+	minconf := 1
+	if v := r.URL.Query().Get("minconf"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			minconf = n
+		}
+	}
+	maxconf := 9999999
+	if v := r.URL.Query().Get("maxconf"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			maxconf = n
+		}
+	}
+
+	// 3. listunspent с заголовком X-LegacyCoin-Wallet (метод сервиса)
+	raw, err := s.rpcCallWallet(name, "listunspent", []any{minconf, maxconf})
+	if err != nil {
+		jsonResp(w, 503, map[string]any{
+			"error":  "listunspent failed: " + err.Error(),
+			"code":   "rpc_error",
+			"wallet": name,
+		})
+		return
+	}
+
+	// 4. нормализация: amount_base_units ↔ amount
+	arr, ok := raw.([]any)
+	if !ok {
+		jsonResp(w, 500, map[string]any{
+			"error":  fmt.Sprintf("listunspent: unexpected type %T", raw),
+			"code":   "decode_error",
+			"wallet": name,
+		})
+		return
+	}
+
+	utxos := make([]map[string]any, 0, len(arr))
+	for _, v := range arr {
+		if m, ok := v.(map[string]any); ok {
+			utxos = append(utxos, m)
+		}
+	}
+
+	var total int64
+	for _, u := range utxos {
+		if v, ok := u["amount_base_units"].(float64); ok {
+			u["amount"] = v / 1e8
+			total += int64(v)
+		} else if v, ok := u["amount"].(float64); ok {
+			total += int64(v * 1e8)
+			u["amount_base_units"] = int64(v * 1e8)
+		}
+		if _, ok := u["confirmations"]; !ok {
+			u["confirmations"] = 0
+		}
+	}
+
+	jsonResp(w, 200, map[string]any{
+		"wallet":           name,
+		"wallet_loaded":    true,
+		"count":            len(utxos),
+		"total_base_units": total,
+		"total":            float64(total) / 1e8,
+		"minconf":          minconf,
+		"maxconf":          maxconf,
+		"utxos":            utxos,
 	})
-	return
-    }
-
-    // 4. нормализация: amount_base_units ↔ amount
-    arr, ok := raw.([]any)
-    if !ok {
-        jsonResp(w, 500, map[string]any{
-            "error":  fmt.Sprintf("listunspent: unexpected type %T", raw),
-            "code":   "decode_error",
-            "wallet": name,
-        })
-        return
-    }
-
-    utxos := make([]map[string]any, 0, len(arr))
-    for _, v := range arr {
-        if m, ok := v.(map[string]any); ok {
-            utxos = append(utxos, m)
-        }
-    }
-
-    var total int64
-    for _, u := range utxos {
-	if v, ok := u["amount_base_units"].(float64); ok {
-	    u["amount"] = v / 1e8
-	    total += int64(v)
-	} else if v, ok := u["amount"].(float64); ok {
-	    total += int64(v * 1e8)
-	    u["amount_base_units"] = int64(v * 1e8)
-	}
-	if _, ok := u["confirmations"]; !ok {
-	    u["confirmations"] = 0
-	}
-    }
-
-    jsonResp(w, 200, map[string]any{
-	"wallet":           name,
-	"wallet_loaded":    true,
-	"count":            len(utxos),
-	"total_base_units": total,
-	"total":            float64(total) / 1e8,
-	"minconf":          minconf,
-	"maxconf":          maxconf,
-	"utxos":            utxos,
-    })
 }
-
 
 // GET /api/wallet/{name}/balance
 func (s *Service) handleGetBalance(w http.ResponseWriter, r *http.Request, name string) {
@@ -894,8 +895,8 @@ func (s *Service) handleChain(w http.ResponseWriter, r *http.Request) {
 	case "balance":
 		s.handleChainBalance(w, chain, rest)
 	case "gasbalance":
-		// Native-gas (BNB) balance for the EVM chains: the hot float must hold
-		// gas to pay any transfer, and this is the number the operators watch.
+		// Native-gas balance for the EVM chains: the hot float must hold gas to
+		// pay any transfer, and this is the number the operators watch.
 		if bc, ok := chain.(txsvc.BEP20TokenChain); ok {
 			native, err := bc.NativeBalance(rest)
 			if err != nil {
@@ -903,8 +904,12 @@ func (s *Service) handleChain(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			wei := native.Int64()
+			symbol := "BNB"
+			if gs, ok := chain.(interface{ GasSymbol() string }); ok {
+				symbol = gs.GasSymbol()
+			}
 			jsonResp(w, 200, map[string]any{
-				"symbol":  "BNB",
+				"symbol":  symbol,
 				"address": rest,
 				"wei":     wei,
 				"balance": fmt.Sprintf("%.10f", float64(wei)/1e18),
@@ -1317,6 +1322,17 @@ func main() {
 		SetRPCs(strings.Split(getEnv("BSC_RPC_URLS", ""), ",")).
 		SetHotKeyFile(getEnv("USDT_HOT_KEY_FILE", ""))
 	svc.chains.Register(usdt)
+	// Ethereum mainnet USDT (ERC-20). Отдельный символ, чтобы не смешивать с
+	// BSC USDT: другой контракт, decimals=6 вместо 18 и газ в ETH. Ключ
+	// hot-кошелька читается из файла на каждый send, поэтому замена ключа не
+	// требует перезапуска агента.
+	const ethUSDTToken = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+	usdtEth := txsvc.NewBscErc20("USDTETH", getEnv("ETH_USDT_TOKEN", ethUSDTToken), 6).
+		SetRPCs(strings.Split(getEnv("ETH_RPC_URLS", ""), ",")).
+		SetHotKeyFile(getEnv("ETH_USDT_HOT_KEY_FILE", "")).
+		SetChainID(1).
+		SetGasSymbol("ETH")
+	svc.chains.Register(usdtEth)
 	svc.chains.Register(txsvc.NewEtherscanReads("XHT", "1", getEnv("ETHERSCAN_API_KEY", "5QXTCSV96PXKCBGDHXT83R5DPAFTHGEBEZ")))
 	svc.chains.Register(txsvc.NewSolanaReads("SOL"))
 	svc.chains.Register(txsvc.NewSolanaReads("TRUMP"))
