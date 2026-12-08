@@ -55,6 +55,28 @@ var TestNet = Params{
 	GenesisHash:      "", // To be mined
 }
 
+var RegTest = Params{
+	Name:             "regtest",
+	ChainID:          "legacy-regtest-1.0.0",
+	CoinName:         "Legacy Coin Regtest",
+	Ticker:           "rLBTC",
+	MessageStart:     [4]byte{0xfa, 0xce, 0xbe, 0xef},
+	DefaultPort:      19755,
+	RPCPort:          19756,
+	DNSSeeds:         nil,
+	FixedSeeds:       nil,
+	YespowerPers:     "LegacyCoinPoWRegtest",
+	GenesisTimestamp: "onecpuonevote Legacy Coin Regtest 01/Jan/2026",
+	GenesisTime:      1767225600,
+	GenesisBits:      0x207fffff,
+	PostGenesisBits:  0x207fffff,
+	GenesisNonce:     0,
+	GenesisHash:      "41663514842d144ddc19041fd05801657dcc5a714c759d9bf4213dbf3a238e7b",
+}
+
+// Active — выбранная сеть. По умолчанию mainnet; переключается флагом -regtest.
+var Active = MainNet
+
 type Params struct {
 	Name             string
 	ChainID          string

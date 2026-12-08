@@ -48,19 +48,19 @@ import (
 type walletContextKey struct{}
 
 type Server struct {
-	chain            *blockchain.Chain
-	pool             *mempool.Pool
-	wallet           *wallet.Wallet
-	wallets          map[string]*wallet.Wallet
+	chain             *blockchain.Chain
+	pool              *mempool.Pool
+	wallet            *wallet.Wallet
+	wallets           map[string]*wallet.Wallet
 	defaultWalletName string
-	dataDir          string
-	p2p              *p2p.Server
-	server           *http.Server
-	stop             context.CancelFunc
-	auth             config.RPCAuth
-	bind             config.RPCBind
-	policy           config.LaunchPolicy
-	configPath       string
+	dataDir           string
+	p2p               *p2p.Server
+	server            *http.Server
+	stop              context.CancelFunc
+	auth              config.RPCAuth
+	bind              config.RPCBind
+	policy            config.LaunchPolicy
+	configPath        string
 
 	minerMu                           sync.Mutex
 	minerActive                       bool
@@ -479,19 +479,19 @@ func NewMultiWallet(chain *blockchain.Chain, pool *mempool.Pool, walletMap map[s
 		}
 	}
 	return &Server{
-		chain:              chain,
-		pool:               pool,
-		wallet:             defaultWallet,
-		wallets:            walletMap,
-		defaultWalletName:  defaultWalletName,
-		dataDir:            dataDir,
-		p2p:                p2pServer,
-		stop:               stop,
-		auth:               auth,
-		bind:               bind,
-		policy:             policy,
-		configPath:         strings.TrimSpace(configPath),
-		defaultTxFee:       1_000,
+		chain:             chain,
+		pool:              pool,
+		wallet:            defaultWallet,
+		wallets:           walletMap,
+		defaultWalletName: defaultWalletName,
+		dataDir:           dataDir,
+		p2p:               p2pServer,
+		stop:              stop,
+		auth:              auth,
+		bind:              bind,
+		policy:            policy,
+		configPath:        strings.TrimSpace(configPath),
+		defaultTxFee:      1_000,
 	}
 }
 
@@ -1117,8 +1117,8 @@ func (s *Server) call(ctx context.Context, method string, params json.RawMessage
 		checks := []map[string]any{
 			{
 				"id":      "network_magic_locked",
-				"ok":      s.chain.Params().MessageStart == chaincfg.MainNet.MessageStart,
-				"expect":  fmt.Sprintf("%x", chaincfg.MainNet.MessageStart),
+				"ok":      s.chain.Params().MessageStart == chaincfg.Active.MessageStart,
+				"expect":  fmt.Sprintf("%x", chaincfg.Active.MessageStart),
 				"actual":  fmt.Sprintf("%x", s.chain.Params().MessageStart),
 				"message": "network message start matches expected mainnet magic",
 			},
@@ -1236,7 +1236,7 @@ func (s *Server) call(ctx context.Context, method string, params json.RawMessage
 		entries := s.pool.Entries()
 		winfo := w.SecurityInfo()
 		selfOK := true
-		if s.chain.Params().MessageStart != chaincfg.MainNet.MessageStart {
+		if s.chain.Params().MessageStart != chaincfg.Active.MessageStart {
 			selfOK = false
 		}
 		if s.chain.Params().DefaultPort != 19555 || s.chain.Params().RPCPort != 19556 {
@@ -3008,7 +3008,7 @@ func (s *Server) call(ctx context.Context, method string, params json.RawMessage
 		if health := s.chain.StorageHealth(); !health.OK {
 			return nil, &rpcError{Code: -32603, Message: "mining refused: storage health failed: " + health.Error}
 		}
-		if s.p2p != nil && s.p2p.PeerCount() == 0 && !force {
+		if s.p2p != nil && s.p2p.PeerCount() == 0 && !force && s.chain.Params().Name != "regtest" {
 			tip := s.chain.Tip()
 			if tip != nil && tip.Height > 0 {
 				return nil, &rpcError{Code: -32603, Message: "mining refused: node has no peers; reconnect peers or pass force=true as third generate parameter"}

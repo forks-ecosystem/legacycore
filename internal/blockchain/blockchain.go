@@ -1144,6 +1144,9 @@ func (c *Chain) nextRequiredBitsLocked() (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
+	if c.params.Name == "regtest" {
+		return c.params.PostGenesisBits, nil
+	}
 	return requiredBitsFromRecent(recent, c.params.GenesisBits, c.params.PostGenesisBits), nil
 }
 
@@ -1240,6 +1243,9 @@ func (c *Chain) ValidateHeaderSequence(headers []wire.BlockHeader) ([]chainhash.
 			return nil, fmt.Errorf("headers not linked at position %d", i)
 		}
 		expectedBits := requiredBitsFromRecent(recent, genesisBits, postGenesisBits)
+		if c.params.Name == "regtest" {
+			expectedBits = postGenesisBits
+		}
 		if header.Bits != expectedBits {
 			return nil, fmt.Errorf("header %d has unexpected bits: got %08x, want %08x", i, header.Bits, expectedBits)
 		}

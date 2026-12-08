@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -27,7 +28,26 @@ import (
 	"legacycoin/legacy-go/internal/wallet"
 )
 
+func argHas(args []string, names ...string) bool {
+	for _, a := range args {
+		k, _, _ := strings.Cut(a, "=")
+		for _, n := range names {
+			if k == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func main() {
+	if argHas(os.Args[1:], "-regtest", "--regtest") {
+		chaincfg.Active = chaincfg.RegTest
+		if !argHas(os.Args[1:], "-datadir", "--datadir") {
+			_ = os.Setenv("LEGACYCOIN_DATADIR", filepath.Join(config.DefaultDataDir(), "regtest"))
+		}
+	}
+
 	cmd := "help"
 	if len(os.Args) > 1 {
 		cmd = strings.ToLower(os.Args[1])
@@ -155,7 +175,7 @@ RPC:
 }
 
 func printParams() {
-	p := chaincfg.MainNet
+	p := chaincfg.Active
 	fmt.Printf("coin: %s (%s)\n", p.CoinName, p.Ticker)
 	fmt.Printf("p2p port: %d\n", p.DefaultPort)
 	fmt.Printf("rpc port: %d\n", p.RPCPort)
@@ -176,7 +196,7 @@ func printParams() {
 }
 
 func runGenesis() {
-	desc, err := genesis.Describe(chaincfg.MainNet)
+	desc, err := genesis.Describe(chaincfg.Active)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create genesis template: %v\n", err)
 		os.Exit(1)
@@ -192,7 +212,7 @@ func runGenesis() {
 		threads = parsed
 	}
 	fmt.Printf("mining genesis with %d threads...\n", threads)
-	block, hash, err := genesis.MineParallel(context.Background(), chaincfg.MainNet, pow.YespowerHasher{Personalization: chaincfg.MainNet.YespowerPers}, threads, func(p genesis.MineProgress) {
+	block, hash, err := genesis.MineParallel(context.Background(), chaincfg.Active, pow.YespowerHasher{Personalization: chaincfg.Active.YespowerPers}, threads, func(p genesis.MineProgress) {
 		fmt.Printf("attempts=%d nonce=%d rate=%.2f h/s\n", p.Attempts, p.Nonce, p.Rate)
 	})
 	if err != nil {
@@ -275,7 +295,7 @@ func runMineBlock() {
 		fmt.Printf("generated mining pubkey hash hex: %x\n", pubHash)
 	}
 	store := storage.NewFileStore(config.DefaultDataDir())
-	chain, err := blockchain.New(chaincfg.MainNet, pow.YespowerHasher{Personalization: chaincfg.MainNet.YespowerPers}, store)
+	chain, err := blockchain.New(chaincfg.Active, pow.YespowerHasher{Personalization: chaincfg.Active.YespowerPers}, store)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create chain: %v\n", err)
 		os.Exit(1)
@@ -285,7 +305,7 @@ func runMineBlock() {
 		os.Exit(1)
 	}
 	fmt.Printf("mining block with %d threads...\n", threads)
-	result, err := mining.MineBlock(context.Background(), chain, mempool.New(), pow.YespowerHasher{Personalization: chaincfg.MainNet.YespowerPers}, pubHash, threads, func(p mining.Progress) {
+	result, err := mining.MineBlock(context.Background(), chain, mempool.New(), pow.YespowerHasher{Personalization: chaincfg.Active.YespowerPers}, pubHash, threads, func(p mining.Progress) {
 		fmt.Printf("attempts=%d nonce=%d rate=%.2f h/s\n", p.Attempts, p.Nonce, p.Rate)
 	})
 	if err != nil {
@@ -303,6 +323,8 @@ func applyRuntimeNodeFlags(args []string) error {
 		arg := args[i]
 		key, val, hasEq := strings.Cut(arg, "=")
 		switch key {
+		case "-regtest", "--regtest":
+			// сеть уже выбрана в main(); здесь флаг только допускается
 		case "-datadir", "--datadir":
 			if !hasEq {
 				i++

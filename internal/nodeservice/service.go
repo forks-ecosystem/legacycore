@@ -161,7 +161,7 @@ type rpcPortProbe struct {
 }
 
 func probeRPCPort(dataDir string, walletOwns bool) rpcPortProbe {
-	addr := fmt.Sprintf("127.0.0.1:%d", chaincfg.MainNet.RPCPort)
+	addr := fmt.Sprintf("127.0.0.1:%d", chaincfg.Active.RPCPort)
 	conn, err := net.DialTimeout("tcp", addr, 600*time.Millisecond)
 	if err != nil {
 		return rpcPortProbe{
@@ -176,13 +176,13 @@ func probeRPCPort(dataDir string, walletOwns bool) rpcPortProbe {
 			InUse:      true,
 			State:      "wallet_internal",
 			Message:    "wallet-managed internal node owns RPC port",
-			ChainID:    chaincfg.MainNet.ChainID,
+			ChainID:    chaincfg.Active.ChainID,
 			Compatible: true,
 			PID:        os.Getpid(),
 			Process:    filepath.Base(os.Args[0]),
 		}
 	}
-	ownerPID, ownerProcess := rpcPortOwner(chaincfg.MainNet.RPCPort)
+	ownerPID, ownerProcess := rpcPortOwner(chaincfg.Active.RPCPort)
 	info, callErr := probeLocalRPCNetworkInfo(dataDir)
 	if callErr != nil {
 		msg := strings.ToLower(callErr.Error())
@@ -205,16 +205,16 @@ func probeRPCPort(dataDir string, walletOwns bool) rpcPortProbe {
 		chainID, _ = info["chain"].(string)
 	}
 	if chainID == "" {
-		if genesis, _ := info["genesis_hash"].(string); strings.EqualFold(genesis, chaincfg.MainNet.GenesisHash) {
-			chainID = chaincfg.MainNet.ChainID
+		if genesis, _ := info["genesis_hash"].(string); strings.EqualFold(genesis, chaincfg.Active.GenesisHash) {
+			chainID = chaincfg.Active.ChainID
 		}
 	}
 	if chainID == "" {
 		if versionText := strings.ToLower(fmt.Sprint(info["version"])); strings.Contains(versionText, "legacy core") {
-			chainID = chaincfg.MainNet.ChainID
+			chainID = chaincfg.Active.ChainID
 		}
 	}
-	compatible := strings.EqualFold(chainID, chaincfg.MainNet.ChainID)
+	compatible := strings.EqualFold(chainID, chaincfg.Active.ChainID)
 	state := "external_legacy_incompatible"
 	message := "RPC port is in use by a Legacy RPC server with a different chain identity"
 	if compatible {
@@ -325,7 +325,7 @@ func callLocalRPC(dataDir, method string, params []any, timeout time.Duration) (
 			auth = cookieAuth
 		}
 	}
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/", chaincfg.MainNet.RPCPort), bytes.NewReader(encoded))
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/", chaincfg.Active.RPCPort), bytes.NewReader(encoded))
 	if err != nil {
 		return nil, err
 	}
@@ -489,8 +489,8 @@ func requiredPortsAvailable(dataDir string, walletOwns bool) error {
 		addr    string
 		label   string
 	}{
-		{"tcp", fmt.Sprintf("127.0.0.1:%d", chaincfg.MainNet.RPCPort), "RPC"},
-		{"tcp", fmt.Sprintf(":%d", chaincfg.MainNet.DefaultPort), "P2P"},
+		{"tcp", fmt.Sprintf("127.0.0.1:%d", chaincfg.Active.RPCPort), "RPC"},
+		{"tcp", fmt.Sprintf(":%d", chaincfg.Active.DefaultPort), "P2P"},
 	}
 	for _, check := range checks {
 		if check.label == "RPC" {
@@ -508,13 +508,13 @@ func requiredPortsAvailable(dataDir string, walletOwns bool) error {
 				}
 				switch rpcProbe.State {
 				case "external_legacy_compatible":
-					return fmt.Errorf("RPC 127.0.0.1:%d is already in use by a compatible Legacy Core node (%s)%s. Use that node in headless mode or stop it before starting the wallet-managed internal node", chaincfg.MainNet.RPCPort, rpcProbe.ChainID, ownerInfo)
+					return fmt.Errorf("RPC 127.0.0.1:%d is already in use by a compatible Legacy Core node (%s)%s. Use that node in headless mode or stop it before starting the wallet-managed internal node", chaincfg.Active.RPCPort, rpcProbe.ChainID, ownerInfo)
 				case "external_legacy_incompatible":
-					return fmt.Errorf("RPC 127.0.0.1:%d is already in use by an incompatible Legacy node (%s)%s. Stop that node or change RPC bind settings", chaincfg.MainNet.RPCPort, rpcProbe.ChainID, ownerInfo)
+					return fmt.Errorf("RPC 127.0.0.1:%d is already in use by an incompatible Legacy node (%s)%s. Stop that node or change RPC bind settings", chaincfg.Active.RPCPort, rpcProbe.ChainID, ownerInfo)
 				case "external_auth_required":
-					return fmt.Errorf("RPC 127.0.0.1:%d is already in use by a node that requires different RPC credentials%s. Stop the existing node or use matching credentials", chaincfg.MainNet.RPCPort, ownerInfo)
+					return fmt.Errorf("RPC 127.0.0.1:%d is already in use by a node that requires different RPC credentials%s. Stop the existing node or use matching credentials", chaincfg.Active.RPCPort, ownerInfo)
 				case "wallet_internal":
-					return fmt.Errorf("wallet-managed internal node is already using RPC 127.0.0.1:%d%s", chaincfg.MainNet.RPCPort, ownerInfo)
+					return fmt.Errorf("wallet-managed internal node is already using RPC 127.0.0.1:%d%s", chaincfg.Active.RPCPort, ownerInfo)
 				default:
 					return fmt.Errorf("Legacy Core or another process is already using the required port (%s %s)%s", check.label, check.addr, ownerInfo)
 				}
@@ -698,7 +698,7 @@ func (s *Service) waitForRPCReady(dataDir string, done <-chan struct{}, timeout 
 				return nil
 			}
 		case <-deadline.C:
-			return fmt.Errorf("internal node start timeout: RPC listener 127.0.0.1:%d did not become ready", chaincfg.MainNet.RPCPort)
+			return fmt.Errorf("internal node start timeout: RPC listener 127.0.0.1:%d did not become ready", chaincfg.Active.RPCPort)
 		}
 	}
 }
@@ -724,7 +724,7 @@ func (s *Service) StopWithReport(reason string, timeout time.Duration) map[strin
 		"was_running":  running,
 		"stopped":      false,
 		"timed_out":    false,
-		"rpc_port":     chaincfg.MainNet.RPCPort,
+		"rpc_port":     chaincfg.Active.RPCPort,
 		"internal_pid": 0,
 	}
 	if running {
@@ -853,11 +853,11 @@ func (s *Service) CoinInfo() map[string]any {
 		"wallet_app": WalletName, "wallet_version": WalletVersion, "core_version": CoreVersion,
 		"version": WalletName + " " + WalletVersion, "network": "mainnet",
 		"label":        "Legacy Wallet - Full-node desktop wallet for Legacy Coin mainnet",
-		"genesis_hash": chaincfg.MainNet.GenesisHash, "chain_id": chaincfg.MainNet.ChainID,
-		"p2p_port": chaincfg.MainNet.DefaultPort, "rpc_port": chaincfg.MainNet.RPCPort,
-		"yespower_personalization": chaincfg.MainNet.YespowerPers,
-		"dns_seeds":                chaincfg.MainNet.DNSSeeds,
-		"fixed_seeds":              chaincfg.MainNet.FixedSeeds,
+		"genesis_hash": chaincfg.Active.GenesisHash, "chain_id": chaincfg.Active.ChainID,
+		"p2p_port": chaincfg.Active.DefaultPort, "rpc_port": chaincfg.Active.RPCPort,
+		"yespower_personalization": chaincfg.Active.YespowerPers,
+		"dns_seeds":                chaincfg.Active.DNSSeeds,
+		"fixed_seeds":              chaincfg.Active.FixedSeeds,
 	}
 }
 
@@ -870,16 +870,16 @@ func (s *Service) GetBlockchainInfo() (map[string]any, error) {
 			if rpcErr == nil {
 				if out, ok := rpcInfo.(map[string]any); ok {
 					if _, ok := out["dns_seeds"]; !ok {
-						out["dns_seeds"] = chaincfg.MainNet.DNSSeeds
+						out["dns_seeds"] = chaincfg.Active.DNSSeeds
 					}
 					if _, ok := out["dns_seed_count"]; !ok {
-						out["dns_seed_count"] = len(chaincfg.MainNet.DNSSeeds)
+						out["dns_seed_count"] = len(chaincfg.Active.DNSSeeds)
 					}
 					if _, ok := out["fixed_seeds"]; !ok {
-						out["fixed_seeds"] = chaincfg.MainNet.FixedSeeds
+						out["fixed_seeds"] = chaincfg.Active.FixedSeeds
 					}
 					if _, ok := out["fixed_seed_count"]; !ok {
-						out["fixed_seed_count"] = len(chaincfg.MainNet.FixedSeeds)
+						out["fixed_seed_count"] = len(chaincfg.Active.FixedSeeds)
 					}
 					if _, ok := out["manual_addnodes"]; !ok {
 						out["manual_addnodes"] = []string{}
@@ -2714,7 +2714,7 @@ func normalizeNodeAddress(addr string) string {
 		return net.JoinHostPort(host, port)
 	}
 	if strings.Count(addr, ":") == 0 {
-		return net.JoinHostPort(addr, strconv.Itoa(int(chaincfg.MainNet.DefaultPort)))
+		return net.JoinHostPort(addr, strconv.Itoa(int(chaincfg.Active.DefaultPort)))
 	}
 	return addr
 }
@@ -4110,7 +4110,7 @@ func (s *Service) minerLoop(ctx context.Context, n *node.Node, pubHash []byte, t
 		s.minerLoopRunning = true
 		s.minerMu.Unlock()
 		epochCtx, cancelEpoch := context.WithTimeout(ctx, 30*time.Second)
-		result, err := mining.MineBlock(epochCtx, n.Chain(), n.Mempool(), pow.YespowerHasher{Personalization: chaincfg.MainNet.YespowerPers}, pubHash, threads, func(p mining.Progress) {
+		result, err := mining.MineBlock(epochCtx, n.Chain(), n.Mempool(), pow.YespowerHasher{Personalization: chaincfg.Active.YespowerPers}, pubHash, threads, func(p mining.Progress) {
 			s.minerMu.Lock()
 			s.minerLocalHashPS = p.Rate
 			s.minerSessionHashes = p.Attempts

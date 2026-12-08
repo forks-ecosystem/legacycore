@@ -169,22 +169,22 @@ func repairPrettyLogArtifacts(line string, emoji bool) string {
 }
 
 type Node struct {
-	chain       *blockchain.Chain
-	pool        *mempool.Pool
-	wallets     map[string]*wallet.Wallet
+	chain             *blockchain.Chain
+	pool              *mempool.Pool
+	wallets           map[string]*wallet.Wallet
 	defaultWalletName string
-	p2p         *p2p.Server
-	auth        config.RPCAuth
-	rpcBind     config.RPCBind
-	p2pBind     config.P2PBind
-	policy      config.LaunchPolicy
-	interop     config.InteropReference
-	logCfg      config.LogConfig
-	peerPol     config.PeerPolicy
-	paths       config.RuntimePaths
-	stratum     *stratum.Server
-	stratumAddr string
-	rpcServer   *rpc.Server
+	p2p               *p2p.Server
+	auth              config.RPCAuth
+	rpcBind           config.RPCBind
+	p2pBind           config.P2PBind
+	policy            config.LaunchPolicy
+	interop           config.InteropReference
+	logCfg            config.LogConfig
+	peerPol           config.PeerPolicy
+	paths             config.RuntimePaths
+	stratum           *stratum.Server
+	stratumAddr       string
+	rpcServer         *rpc.Server
 }
 
 func (n *Node) RPCServer() *rpc.Server { return n.rpcServer }
@@ -213,7 +213,7 @@ func NewWithOptions(opts Options) (*Node, error) {
 		paths.ConfigPath = filepath.Join(paths.DataDir, config.ConfigFile)
 	}
 
-	params := chaincfg.MainNet
+	params := chaincfg.Active
 	if portOverride, err := config.LoadRuntimePortOverride(paths.ConfigPath); err == nil {
 		if portOverride.P2P != 0 {
 			params.DefaultPort = portOverride.P2P
@@ -307,7 +307,7 @@ func NewWithOptions(opts Options) (*Node, error) {
 	}
 	chainID := peerPol.ChainID
 	if chainID == "" {
-		chainID = chaincfg.MainNet.ChainID
+		chainID = chaincfg.Active.ChainID
 	}
 	p2pServer.SetPeerPolicy(chainID, peerPol.EnforceChainID, peerPol.PeerSafety, peerPol.BanThreshold, peerPol.SeedPeers, peerPol.ConnectOnly)
 	p2pServer.SetRuntimePolicy(peerPol.MaxInboundPeers, peerPol.TemporaryBanSeconds, peerPol.ReconnectBackoff, peerPol.ReconnectBackoffSeconds, peerPol.PeerRateLimit, peerPol.MaxPerIP, peerPol.MaxPerSubnet, peerPol.GlobalRateLimit, peerPol.MisbehaviorDecaySeconds, peerPol.StaleTimeoutSeconds)
@@ -359,7 +359,7 @@ func NewWithOptions(opts Options) (*Node, error) {
 			return nil, fmt.Errorf("rpc tls key not readable: %w", err)
 		}
 	}
-	if err := validateInteropReference(chaincfg.MainNet, interop); err != nil {
+	if err := validateInteropReference(chaincfg.Active, interop); err != nil {
 		return nil, err
 	}
 	stratumCfg, err := config.LoadStratumConfig(paths.ConfigPath)
@@ -467,7 +467,7 @@ func (n *Node) Chain() *blockchain.Chain { return n.chain }
 
 func (n *Node) Mempool() *mempool.Pool { return n.pool }
 
-func (n *Node) Wallet() *wallet.Wallet { return n.wallets[n.defaultWalletName] }
+func (n *Node) Wallet() *wallet.Wallet        { return n.wallets[n.defaultWalletName] }
 func (n *Node) defaultWallet() *wallet.Wallet { return n.wallets[n.defaultWalletName] }
 
 // WalletByName returns the named wallet. If name is empty, the default wallet is returned.
