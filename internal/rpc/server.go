@@ -586,6 +586,19 @@ func (s *Server) ownsAddress(addr string) bool {
 	return false
 }
 
+// solvableAddress сообщает, есть ли у какого-либо загруженного кошелька
+// ключ траты для addr. В отличие от ismine (который охватывает и watch-only),
+// solvable означает, что нода реально сможет подписать вход с этого адреса:
+// есть classic private key или hybrid-ключ ML-DSA+ECDSA, а кошелёк разблокирован.
+func (s *Server) solvableAddress(addr string) bool {
+	for _, w := range s.wallets {
+		if w.HasPrivateKey(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) miningConfigPath() string {
 	if strings.TrimSpace(s.configPath) != "" {
 		return s.configPath
@@ -2835,10 +2848,15 @@ func (s *Server) call(ctx context.Context, method string, params json.RawMessage
 		if s.ownsAddress(addr) {
 			ismine = true
 		}
+		solvable := false
+		if s.solvableAddress(addr) {
+			solvable = true
+		}
 		return map[string]any{
 			"isvalid":         isValid,
 			"address":         addr,
 			"ismine":          ismine,
+			"solvable":        solvable,
 			"iswatchonly":     false,
 			"isscript":        false,
 			"is_hybrid":       isHybrid,
@@ -4135,7 +4153,7 @@ func (s *Server) rpcUnspentRow(u wallet.UTXOView) (map[string]any, error) {
 		"value_base_units":  u.Value,
 		"confirmations":     u.Confirmations,
 		"spendable":         spendable,
-		"solvable":          true,
+		"solvable":          s.solvableAddress(u.Address),
 		"safe":              safe,
 		"coinbase":          u.Coinbase,
 		"height":            u.Height,

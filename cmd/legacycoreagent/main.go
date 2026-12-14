@@ -450,6 +450,18 @@ func (s *Service) handleGetWallet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GET /api/wallet/{name}/address/{addr}/info
+	if r.Method == http.MethodGet && strings.HasSuffix(path, "/info") {
+		if marker := strings.Index(path, "/address/"); marker > 0 {
+			name := strings.TrimSpace(path[:marker])
+			addr := strings.TrimSuffix(strings.TrimSpace(path[marker+len("/address/"):]), "/info")
+			if name != "" && addr != "" && !strings.Contains(addr, "/") {
+				s.handleGetAddressInfo(w, r, name, addr)
+				return
+			}
+		}
+	}
+
 	if strings.HasSuffix(path, "/newaddress") && r.Method == http.MethodPost {
 		name := strings.TrimSuffix(path, "/newaddress")
 		s.handleNewAddress(w, r, name)
@@ -626,6 +638,13 @@ func (s *Service) handleNewAddress(w http.ResponseWriter, r *http.Request, name 
 }
 
 // POST /api/wallet/{name}/newhybridaddress
+//
+// Hybrid-адрес для депозита (classic ECDSA + ML-DSA-65). Ключ целиком
+// создаёт и сохраняет нода: агент лишь просит wallet-scoped RPC ноды выдать
+// новый адрес (X-LegacyCoin-Wallet). Файл кошелька принадлежит ноде, поэтому
+// агент не открывает и не перезаписывает wallet.json. Hybrid-ключи случайные
+// и не выводятся из seed, поэтому wallet.json нужно бэкапить отдельно от
+// мнемоники.
 func (s *Service) handleNewHybridAddress(w http.ResponseWriter, r *http.Request, name string) {
 	if s.apiKey == "" {
 		jsonErr(w, 503, "newhybridaddress is disabled: LEGACYCOIN_API_KEY is not configured")
@@ -635,36 +654,128 @@ func (s *Service) handleNewHybridAddress(w http.ResponseWriter, r *http.Request,
 		jsonErr(w, 401, "missing or invalid X-Api-Key")
 		return
 	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		jsonErr(w, 400, "wallet name required")
+		return
+	}
+
+	// Необязательные поля аудита, те же, что у newaddress.
+	var opt struct {
+		Currency  string `json:"currency"`
+		Network   string `json:"network"`
+		OwnerType string `json:"owner_type"`
+		Purpose   string `json:"purpose"`
+		Label     string `json:"label"`
+		UserID    *int   `json:"user_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&opt)
+
+	res, err := s.rpcCallWallet(name, "getnewhybridaddress", []any{})
+	if err != nil {
+		// Кошелёк может лежать на диске, но ещё не быть загруженным в ноду:
+		// createwallet загрузит его (или создаст пустой, если он новый),
+		// после чего повторяем запрос ровно один раз.
+		if _, cerr := s.rpcCall("createwallet", []string{name}); cerr != nil {
+			jsonErr(w, 500, err.Error())
+			return
+		}
+		res, err = s.rpcCallWallet(name, "getnewhybridaddress", []any{})
+		if err != nil {
+			jsonErr(w, 500, err.Error())
+			return
+		}
+	}
+
+	address := rpcAddress(res)
+	if address == "" {
+		jsonErr(w, 502, "node returned no address")
+		return
+	}
+
+	if s.db != nil {
+		currency := opt.Currency
+		if currency == "" {
+			currency = "LBTC"
+		}
+		network := opt.Network
+		if network == "" {
+			network = strings.ToLower(currency)
+		}
+		if wid, err := s.ensureWallet(currency, network, address, opt.OwnerType, opt.Purpose, opt.Label, opt.UserID); err != nil {
+			log.Printf("audit: ensureWallet (%s): %v", address, err)
+		} else {
+			s.logRequest(wid, opt.UserID, nil, "system", "create", clientIP(r), r.UserAgent(), "", "", nil,
+				map[string]any{"source": "agent:newhybridaddress", "wallet": name, "coin": currency})
+		}
+	}
+
+	jsonResp(w, 200, map[string]any{
+		"wallet":  name,
+		"address": address,
+		"type":    "hybrid",
+	})
+}
+
+// rpcAddress достаёт адрес из ответа RPC: getnewaddress возвращает строку,
+// getnewhybridaddress — объект с полем address.
+func rpcAddress(res any) string {
+	switch v := res.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		if s, ok := v["address"].(string); ok {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+// GET /api/wallet/{name}/address/{addr}/info
+//
+// Wallet-scoped getaddressinfo. Возвращает ismine, solvable и is_hybrid,
+// чтобы биржа могла проверить, что депозитный адрес действительно может
+// подписать нода, до зачисления депозита или построения вывода. Только
+// чтение: ключевой материал не отдаётся.
+func (s *Service) handleGetAddressInfo(w http.ResponseWriter, r *http.Request, name, addr string) {
+	if r.Method != http.MethodGet {
+		jsonErr(w, 405, "method not allowed")
+		return
+	}
+	name = strings.TrimSpace(name)
+	addr = strings.TrimSpace(addr)
+	if name == "" || addr == "" {
+		jsonErr(w, 400, "wallet name and address required")
+		return
+	}
 	dir := s.resolveDir(name)
 	if _, err := os.Stat(filepath.Join(dir, "wallet.json")); os.IsNotExist(err) {
 		jsonErr(w, 404, "wallet not found")
 		return
 	}
 
-	wal, err := wallet.Open(dir)
+	res, err := s.rpcCallWallet(name, "getaddressinfo", []any{addr})
 	if err != nil {
-		jsonErr(w, 500, err.Error())
-		return
-	}
-
-	info := wal.SecurityInfo()
-	if !info["hdseed"].(bool) {
-		if _, err := wal.SetHDSeed(""); err != nil {
-			jsonErr(w, 500, "set seed: "+err.Error())
+		// Тот же retry с загрузкой по требованию, что и у create-маршрутов:
+		// файл есть, но после рестарта нода могла ещё не загрузить кошелёк.
+		if _, cerr := s.rpcCall("createwallet", []string{name}); cerr != nil {
+			jsonErr(w, 500, err.Error())
+			return
+		}
+		res, err = s.rpcCallWallet(name, "getaddressinfo", []any{addr})
+		if err != nil {
+			jsonErr(w, 500, err.Error())
 			return
 		}
 	}
 
-	addr, err := wal.NewHybridAddress()
-	if err != nil {
-		jsonErr(w, 500, err.Error())
+	row, ok := res.(map[string]any)
+	if !ok {
+		jsonErr(w, 502, "unexpected getaddressinfo response")
 		return
 	}
-
-	jsonResp(w, 200, map[string]any{
-		"wallet":  name,
-		"address": addr,
-	})
+	row["wallet"] = name
+	jsonResp(w, 200, row)
 }
 
 // GET /api/wallets

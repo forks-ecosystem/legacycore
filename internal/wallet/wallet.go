@@ -337,6 +337,20 @@ func (w *Wallet) ListAddresses() []string {
 	return out
 }
 
+// HasPrivateKey сообщает, есть ли у кошелька ключ траты для addr.
+// Учитываются и classic-, и hybrid-ключи. Watch-only адреса (есть в
+// w.addresses, но без ключа) и адреса чужих кошельков дают false, чтобы
+// RPC мог отличать "мой" адрес от "solvable".
+func (w *Wallet) HasPrivateKey(addr string) bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if _, ok := w.keys[addr]; ok {
+		return true
+	}
+	_, ok := w.hybridKeys[addr]
+	return ok
+}
+
 func (w *Wallet) DumpPrivKey(addr string) (string, error) {
 	if err := w.requireUnlocked(); err != nil {
 		return "", err

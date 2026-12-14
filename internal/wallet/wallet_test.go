@@ -1,8 +1,8 @@
 package wallet
 
 import (
-	"fmt"
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,6 +91,32 @@ func TestClassicAndHybridAddressLists(t *testing.T) {
 	}
 	if !hasClassic || !hasHybrid {
 		t.Fatalf("missing classic/hybrid in address list")
+	}
+}
+
+func TestHasPrivateKeyClassicHybridAndForeign(t *testing.T) {
+	w, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	classic, err := w.NewAddress()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := w.NewHybridAddress()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := address.EncodeBase58Check(chaincfg.PublicKeyHashVersion, bytes.Repeat([]byte{0x42}, 20))
+
+	if !w.HasPrivateKey(classic) {
+		t.Fatalf("classic key not reported as solvable")
+	}
+	if !w.HasPrivateKey(hybrid) {
+		t.Fatalf("hybrid key not reported as solvable")
+	}
+	if w.HasPrivateKey(foreign) {
+		t.Fatalf("foreign address reported as solvable")
 	}
 }
 
